@@ -56,7 +56,21 @@ let lastFrameTime = performance.now();
 let lastRenderTime = 0;
 let elapsedTime = 0;
 let isPageHidden = document.hidden;
+let isWallpaperPaused = false;
 let rafId = 0;
+
+function isWallpaperSuspended() {
+  return isPageHidden || isWallpaperPaused;
+}
+
+function setWallpaperPaused(paused) {
+  const next = Boolean(paused);
+  if (isWallpaperPaused === next) return;
+  isWallpaperPaused = next;
+  if (typeof syncWallpaperPlayback === 'function') {
+    syncWallpaperPlayback();
+  }
+}
 
 // Optional Lively Wallpaper audio reactivity state (0 when silent/unused)
 let audioEnergy = 0;
@@ -106,9 +120,38 @@ window.livelyPropertyListener = function (name, val) {
 };
 
 /**
+ * Lively Wallpaper Playback Listener (enabled via "--pause-event true" in LivelyInfo.json)
+ * Pauses all mouse tracking and rendering when the user is in a game or focused app.
+ */
+window.livelyWallpaperPlaybackChanged = function (data) {
+  let obj = data;
+  if (typeof data === 'string') {
+    try {
+      obj = JSON.parse(data);
+    } catch (e) {
+      return;
+    }
+  }
+  if (obj && typeof obj === 'object') {
+    const paused = typeof obj.IsPaused === 'boolean' ? obj.IsPaused : Boolean(obj.isPaused);
+    setWallpaperPaused(paused);
+  }
+};
+
+/**
+ * Wallpaper Engine Pause Listener (bonus compatibility)
+ */
+window.wallpaperPropertyListener = {
+  setPaused: function (isPaused) {
+    setWallpaperPaused(Boolean(isPaused));
+  }
+};
+
+/**
  * Optional Lively Wallpaper Audio API Listener
  */
 window.livelyAudioListener = function (audioArray) {
+  if (isWallpaperSuspended()) return;
   if (!audioArray || !audioArray.length) return;
   let bassSum = 0;
   const bins = Math.min(16, audioArray.length);
@@ -127,6 +170,9 @@ window.SpiderManChibi = {
   },
   setVisible: function (value) {
     config.showSpidey = Boolean(value);
+  },
+  setPaused: function (value) {
+    setWallpaperPaused(Boolean(value));
   },
   swingTo: function (cardIndex) {
     const idx = Math.max(0, Math.min(CARD_COUNT - 1, Number(cardIndex) || 0));

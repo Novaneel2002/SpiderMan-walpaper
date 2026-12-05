@@ -148,7 +148,7 @@ function requestSwingToCard(targetCardIdx) {
   if (targetCardIdx < 0 || targetCardIdx === spidey.currentCard) return;
   if (!spidey.isSwinging && spidey.preJumpTimer <= 0) {
     spidey.pendingTargetCard = targetCardIdx;
-    spidey.preJumpTimer = isLmbHeld ? 0.04 : 0.11;
+    spidey.preJumpTimer = (isLmbHeld || isWebQueueDraining) ? 0.04 : 0.11;
     const targetX = getCardPerchX(targetCardIdx, PERCH_TOP_NORMAL);
     spidey.facing = (targetX - spidey.x) >= 0 ? 1 : -1;
     return;
@@ -182,8 +182,8 @@ function launchSwingNow(targetCardIdx, carryVelocity) {
   spidey.isChainSegment = false;
   spidey.chainTargetCard = -1;
 
-  // While holding LMB, attach the origin photo and target photo with a web connection
-  if (isLmbHeld) {
+  // While holding LMB or draining the queued web path, attach the origin photo and target photo
+  if (isLmbHeld || isWebQueueDraining) {
     startPhotoWebConnection(previousCard, targetCardIdx);
   } else if (activeDragConnIdx >= 0) {
     finalizeActiveDragWeb();

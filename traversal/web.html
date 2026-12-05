@@ -142,12 +142,13 @@
     var staticWebLastH = 0;
 
     var isLmbHeld = false;
+    var isWebQueueDraining = false;
     var lastLmbClickCard = -1;
     var lastLmbClickRelX = 0;
     var lastLmbClickRelY = 0;
 
-    // Pre-allocated queue of cards swept across while holding LMB so Spider-Man chains through them in order
-    var LMB_QUEUE_CAP = 16;
+    // Pre-allocated FIFO queue of numbered card indices swept across while holding LMB
+    var LMB_QUEUE_CAP = 12;
     var lmbCardQueue = new Int16Array(LMB_QUEUE_CAP);
     var lmbQueueHead = 0;
     var lmbQueueTail = 0;
@@ -157,14 +158,27 @@
       lmbQueueHead = 0;
       lmbQueueTail = 0;
       lmbQueueCount = 0;
+      isWebQueueDraining = false;
+    }
+
+    function isCardInLmbQueue(cardIdx) {
+      for (let i = 0; i < lmbQueueCount; i++) {
+        if (lmbCardQueue[(lmbQueueHead + i) % LMB_QUEUE_CAP] === cardIdx) {
+          return true;
+        }
+      }
+      return false;
     }
 
     function enqueueLmbCard(cardIdx) {
-      if (cardIdx < 0) return;
+      if (cardIdx < 0 || cardIdx >= CARD_COUNT) return;
+      const activeTarget = spidey.pendingTargetCard !== -1 ? spidey.pendingTargetCard : spidey.currentCard;
       const lastTarget = lmbQueueCount > 0
         ? lmbCardQueue[(lmbQueueTail - 1 + LMB_QUEUE_CAP) % LMB_QUEUE_CAP]
-        : (spidey.pendingTargetCard !== -1 ? spidey.pendingTargetCard : spidey.currentCard);
-      if (cardIdx === lastTarget) return;
+        : activeTarget;
+      // Ignore if already heading to this card or if it is already queued (prevents 2-card ping-pong)
+      if (cardIdx === lastTarget || isCardInLmbQueue(cardIdx)) return;
+      if (lmbQueueCount === 0 && cardIdx === activeTarget) return;
 
       if (!spidey.isSwinging && spidey.preJumpTimer <= 0) {
         requestSwingToCard(cardIdx);

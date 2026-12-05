@@ -277,12 +277,16 @@ function updateSpiderMan(dt) {
       spawnLandingImpact(spidey.x, spidey.y, 0, -1);
     }
 
-    // Continue webbing multiple images in sequence while LMB remains held
-    if (isLmbHeld && lmbQueueCount > 0) {
+    // Continue webbing queued images in sequence until the queue is empty
+    if ((isLmbHeld || isWebQueueDraining) && lmbQueueCount > 0) {
       const nextCard = dequeueLmbCard();
       if (nextCard !== -1) {
         requestSwingToCard(nextCard);
+      } else if (!isLmbHeld) {
+        isWebQueueDraining = false;
       }
+    } else if (!isLmbHeld && isWebQueueDraining) {
+      isWebQueueDraining = false;
     }
     return;
   }

@@ -63,7 +63,7 @@ function handleResize() {
  */
 function isSceneHighMotion() {
   if ((isPointerActive && timeSinceMouseMove < 0.6) || spidey.isSwinging || spidey.preJumpTimer > 0 || spidey.flipTimer > 0) return true;
-  if (isLmbHeld || activeDragConnIdx >= 0 || trailingWeb.active || spidey.windBlend > 0.02 || spidey.reactionBlend > 0.03 || spidey.landSquash > 0 || spidey.cursorNear > 0.35) return true;
+  if (isLmbHeld || isWebQueueDraining || lmbQueueCount > 0 || activeDragConnIdx >= 0 || trailingWeb.active || spidey.windBlend > 0.02 || spidey.reactionBlend > 0.03 || spidey.landSquash > 0 || spidey.cursorNear > 0.35) return true;
   if (clickEffect.active || activeDustCount > 0 || audioEnergy > 0.02) return true;
   for (let i = 0; i < WEB_CONN_POOL_SIZE; i++) {
     const st = webConnState[i];
@@ -96,10 +96,14 @@ function getFrameInterval() {
 
 function wakeFrameFromTimer() {
   idleTimerId = 0;
-  rafId = isPageHidden ? 0 : requestAnimationFrame(renderFrame);
+  rafId = isWallpaperSuspended() ? 0 : requestAnimationFrame(renderFrame);
 }
 
 function scheduleNextFrame() {
+  if (isWallpaperSuspended()) {
+    rafId = 0;
+    return;
+  }
   const interval = getFrameInterval();
   lastFrameInterval = interval;
   if (interval <= 0) {
@@ -112,11 +116,43 @@ function scheduleNextFrame() {
 
 // Immediately resume full-rate rendering (input, resize, settings change)
 function wakeNow() {
+  if (isWallpaperSuspended()) return;
   if (idleTimerId) {
     clearTimeout(idleTimerId);
     idleTimerId = 0;
     lastFrameInterval = 0;
-    rafId = isPageHidden ? 0 : requestAnimationFrame(renderFrame);
+    rafId = requestAnimationFrame(renderFrame);
+  }
+}
+
+// Synchronize animation loop & pointer state with pause/visibility state
+function syncWallpaperPlayback() {
+  if (isWallpaperSuspended()) {
+    if (rafId > 0) {
+      cancelAnimationFrame(rafId);
+    }
+    rafId = 0;
+    if (idleTimerId) {
+      clearTimeout(idleTimerId);
+      idleTimerId = 0;
+    }
+    isPointerActive = false;
+    mouseTravel = 0;
+    mouseTravelX = 0;
+    mouseSpeed = 0;
+    targetAudioEnergy = 0;
+    audioEnergy = 0;
+    if (typeof spidey !== 'undefined') {
+      spidey.hoverCandidateCard = -1;
+      spidey.hoverDwellTimer = 0;
+    }
+    if (typeof resetPointerInteraction === 'function') {
+      resetPointerInteraction();
+    }
+  } else if (wallpaperStarted && !rafId && !idleTimerId) {
+    lastFrameTime = performance.now();
+    lastFrameInterval = 0;
+    rafId = requestAnimationFrame(renderFrame);
   }
 }
 
@@ -124,7 +160,7 @@ function wakeNow() {
  * Main animation loop optimized for minimal CPU/GPU usage and zero GC pressure.
  */
 function renderFrame(now) {
-  if (isPageHidden) {
+  if (isWallpaperSuspended()) {
     rafId = 0;
     return;
   }
@@ -245,5 +281,7 @@ function startWallpaper() {
   if (wallpaperStarted) return;
   wallpaperStarted = true;
   handleResize();
-  rafId = requestAnimationFrame(renderFrame);
+  if (!isWallpaperSuspended()) {
+    rafId = requestAnimationFrame(renderFrame);
+  }
 }

@@ -7,8 +7,11 @@ let lmbDownX = 0;
 let lmbDownY = 0;
 let lmbHoldActive = false;
 let lmbHoldTimerId = 0;
+let lmbDragPrevX = 0;
+let lmbDragPrevY = 0;
+let lmbDragHoverCard = -1;
 
-function hitTestCardAndQueue(clientX, clientY) {
+function hitTestCardAt(clientX, clientY) {
   for (let i = CARD_COUNT - 1; i >= 0; i--) {
     const idx = drawOrder[i];
     const c = cards[idx];
@@ -18,9 +21,35 @@ function hitTestCardAndQueue(clientX, clientY) {
     const dx = clientX - (c.cx + c.offsetX);
     const dy = clientY - (c.cy + c.offsetY);
     if (Math.abs(dx) <= halfW && Math.abs(dy) <= halfH) {
-      enqueueLmbCard(idx);
-      break;
+      return idx;
     }
+  }
+  return -1;
+}
+
+function hitTestCardAndQueue(clientX, clientY) {
+  const idx = hitTestCardAt(clientX, clientY);
+  if (idx !== -1 && idx !== lmbDragHoverCard) {
+    lmbDragHoverCard = idx;
+    enqueueLmbCard(idx);
+  } else if (idx === -1) {
+    lmbDragHoverCard = -1;
+  }
+}
+
+/**
+ * Samples along the drag segment (x0, y0) -> (x1, y1) so fast mouse sweeps
+ * enqueue every numbered card crossed in exact order without skipping.
+ */
+function sweepDragSegmentAndQueue(x0, y0, x1, y1) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const dist = Math.hypot(dx, dy);
+  const step = Math.max(10, 14 * uniformScale);
+  const steps = Math.max(1, Math.min(32, Math.ceil(dist / step)));
+  for (let s = 1; s <= steps; s++) {
+    const t = s / steps;
+    hitTestCardAndQueue(x0 + dx * t, y0 + dy * t);
   }
 }
 
@@ -28,6 +57,9 @@ function activateLmbHold(clientX, clientY) {
   if (lmbHoldActive) return;
   lmbHoldActive = true;
   isLmbHeld = true;
+  lmbDragHoverCard = -1;
+  lmbDragPrevX = clientX;
+  lmbDragPrevY = clientY;
   clearLmbCardQueue();
   clickEffect.active = false; // Do not show "THWIP!" when holding LMB
 
@@ -36,7 +68,10 @@ function activateLmbHold(clientX, clientY) {
     if (spidey.isSwinging && spidey.originCard >= 0 && spidey.originCard !== spidey.currentCard && activeDragConnIdx < 0) {
       startPhotoWebConnection(spidey.originCard, spidey.currentCard);
     }
-    hitTestCardAndQueue(clientX, clientY);
+    hitTestCardAndQueue(lmbDownX, lmbDownY);
+    if (clientX !== lmbDownX || clientY !== lmbDownY) {
+      sweepDragSegmentAndQueue(lmbDownX, lmbDownY, clientX, clientY);
+    }
   }
 }
 
@@ -87,7 +122,23 @@ function triggerSingleClickAction(clickX, clickY) {
   }
 }
 
+function resetPointerInteraction(clearQueue) {
+  if (lmbHoldTimerId) {
+    clearTimeout(lmbHoldTimerId);
+    lmbHoldTimerId = 0;
+  }
+  lmbDownTime = 0;
+  lmbHoldActive = false;
+  isLmbHeld = false;
+  lastLmbClickCard = -1;
+  lmbDragHoverCard = -1;
+  if (clearQueue !== false) {
+    clearLmbCardQueue();
+  }
+}
+
 window.addEventListener('mousemove', function (e) {
+  if (isWallpaperSuspended()) return;
   if (isPointerActive) {
     const mdx = e.clientX - rawMouseX;
     mouseTravel += Math.abs(mdx) + Math.abs(e.clientY - rawMouseY);
@@ -114,13 +165,16 @@ window.addEventListener('mousemove', function (e) {
     }
   }
 
-  // While holding LMB, dragging over any photo card queues/triggers Spider-Man to travel & web it
+  // While holding LMB, sweep along the drag path so fast drags queue every crossed card in exact order
   if (isLmbHeld && config.showSpidey && spidey.initialized) {
-    hitTestCardAndQueue(e.clientX, e.clientY);
+    sweepDragSegmentAndQueue(lmbDragPrevX, lmbDragPrevY, e.clientX, e.clientY);
+    lmbDragPrevX = e.clientX;
+    lmbDragPrevY = e.clientY;
   }
 }, { passive: true });
 
 window.addEventListener('mousedown', function (e) {
+  if (isWallpaperSuspended()) return;
   wakeNow();
   if (!config.showSpidey || !spidey.initialized) return;
   if (e.button === 0) {
@@ -131,7 +185,7 @@ window.addEventListener('mousedown', function (e) {
     if (lmbHoldTimerId) clearTimeout(lmbHoldTimerId);
     lmbHoldTimerId = setTimeout(function () {
       lmbHoldTimerId = 0;
-      if (lmbDownTime > 0) {
+      if (lmbDownTime > 0 && !isWallpaperSuspended()) {
         activateLmbHold(rawMouseX, rawMouseY);
       }
     }, 170);
@@ -140,54 +194,61 @@ window.addEventListener('mousedown', function (e) {
 
 window.addEventListener('mouseup', function (e) {
   if (e.button === 0) {
-    if (lmbHoldTimerId) {
-      clearTimeout(lmbHoldTimerId);
-      lmbHoldTimerId = 0;
+    const wasQuickClick = !isWallpaperSuspended() && lmbDownTime > 0 && !lmbHoldActive;
+    const wasLmbHold = lmbHoldActive;
+    resetPointerInteraction(false);
+
+    if (wasLmbHold && (lmbQueueCount > 0 || spidey.isSwinging || spidey.preJumpTimer > 0)) {
+      isWebQueueDraining = true;
     }
-    const wasQuickClick = lmbDownTime > 0 && !lmbHoldActive;
-    lmbDownTime = 0;
-    lmbHoldActive = false;
-    isLmbHeld = false;
-    lastLmbClickCard = -1;
-    clearLmbCardQueue();
 
     if (wasQuickClick) {
+      clearLmbCardQueue();
       triggerSingleClickAction(e.clientX, e.clientY);
     }
   }
 }, { passive: true });
 
 window.addEventListener('blur', function () {
-  if (lmbHoldTimerId) {
-    clearTimeout(lmbHoldTimerId);
-    lmbHoldTimerId = 0;
+  const wasLmbHold = lmbHoldActive;
+  resetPointerInteraction(false);
+  if (wasLmbHold && (lmbQueueCount > 0 || spidey.isSwinging || spidey.preJumpTimer > 0)) {
+    isWebQueueDraining = true;
   }
-  lmbDownTime = 0;
-  lmbHoldActive = false;
-  isLmbHeld = false;
-  lastLmbClickCard = -1;
-  clearLmbCardQueue();
 }, { passive: true });
 
 window.addEventListener('mouseleave', function () {
-  if (lmbHoldTimerId) {
-    clearTimeout(lmbHoldTimerId);
-    lmbHoldTimerId = 0;
-  }
+  const wasLmbHold = lmbHoldActive;
   isPointerActive = false;
-  lmbDownTime = 0;
-  lmbHoldActive = false;
-  isLmbHeld = false;
-  lastLmbClickCard = -1;
-  clearLmbCardQueue();
+  resetPointerInteraction(false);
+  if (wasLmbHold && (lmbQueueCount > 0 || spidey.isSwinging || spidey.preJumpTimer > 0)) {
+    isWebQueueDraining = true;
+  }
 }, { passive: true });
 
 document.addEventListener('visibilitychange', function () {
   isPageHidden = document.hidden;
-  if (!isPageHidden && !rafId) {
-    lastFrameTime = performance.now();
-    rafId = requestAnimationFrame(renderFrame);
-  }
+  syncWallpaperPlayback();
+});
+
+window.addEventListener('pagehide', function () {
+  isPageHidden = true;
+  syncWallpaperPlayback();
+}, { passive: true });
+
+window.addEventListener('pageshow', function () {
+  isPageHidden = document.hidden;
+  syncWallpaperPlayback();
+}, { passive: true });
+
+document.addEventListener('freeze', function () {
+  isPageHidden = true;
+  syncWallpaperPlayback();
+});
+
+document.addEventListener('resume', function () {
+  isPageHidden = document.hidden;
+  syncWallpaperPlayback();
 });
 
 window.addEventListener('resize', function () {

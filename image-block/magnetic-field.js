@@ -168,19 +168,22 @@ function updateMagneticTargets(dt) {
     lastStrongestField = strongestField;
   }
 
-  // Hover dwell debounce (180ms default; 40ms while holding LMB so multi-photo webbing is responsive)
-  const minFieldForHover = isLmbHeld ? 0.24 : 0.32;
-  const requiredDwell = isLmbHeld ? 0.04 : config.hoverDwellTime;
+  // While LMB is held or finishing a queued web chain, do not let hover swings interrupt the queue
+  if (isLmbHeld || isWebQueueDraining || lmbQueueCount > 0) {
+    spidey.hoverCandidateCard = -1;
+    spidey.hoverDwellTimer = 0;
+    return;
+  }
+
+  // Hover dwell debounce (180ms default)
+  const minFieldForHover = 0.32;
+  const requiredDwell = config.hoverDwellTime;
   if (config.showSpidey && strongestCard !== -1 && strongestField > minFieldForHover && strongestCard !== spidey.currentCard) {
     if (spidey.hoverCandidateCard === strongestCard) {
       spidey.hoverDwellTimer += dt;
       if (spidey.hoverDwellTimer >= requiredDwell) {
         spidey.hoverDwellTimer = 0;
-        if (isLmbHeld) {
-          enqueueLmbCard(strongestCard);
-        } else {
-          requestSwingToCard(strongestCard);
-        }
+        requestSwingToCard(strongestCard);
       }
     } else {
       spidey.hoverCandidateCard = strongestCard;
